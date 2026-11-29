@@ -68,6 +68,13 @@ public class LinkEditorViewModel : INotifyPropertyChanged
     public LocValue TitleText => IsEditMode ? Loc.K("editor.title.edit") : Loc.K("editor.title.create");
     public string TitleIcon => IsEditMode ? "pencil-outline" : "link-plus";
 
+    /// <summary>上一次「一键解析」自动写进标题/描述的值（null = 对应字段里没有自动值）。
+    /// 它回答「这一格归谁」：用户自己敲的内容永不作废；URL 换了目标时，没被用户改过的自动值
+    /// 必须作废——否则下一次「一键解析」会把它当成用户输入而跳过，界面停在第一个站点的结果
+    /// （实测：A 成功 → B 失败 → C 成功，标题与描述仍是 A 的）。</summary>
+    private string? _autoFilledTitle;
+    private string? _autoFilledDescription;
+
     private string _url = string.Empty;
     public string Url
     {
@@ -78,12 +85,14 @@ public class LinkEditorViewModel : INotifyPropertyChanged
             {
                 var prevEmpty = string.IsNullOrWhiteSpace(_url);
                 var nextEmpty = string.IsNullOrWhiteSpace(value);
+                var targetChanged = !string.Equals(_url.Trim(), value.Trim(), StringComparison.Ordinal);
                 _url = value;
                 OnPropertyChanged();
                 ClearError();
                 ClearNotice();
-                // URL 变更 = 目标站点变化：旧解析的 favicon 与「清除」标志一并作废（防张冠李戴写错图标）；
-                // 同时作废还在后台加载的旧预览（它回来时 URL 已经不是那个站了）。
+                // URL 换了目标站点：上一次解析的标题/描述（未被用户改过的那份）随之作废；
+                // favicon 与「清除」标志、还在后台加载的旧预览同样作废（防张冠李戴写错图标）。
+                if (targetChanged) DropAutoFilledMetadata();
                 _pendingFaviconUrl = null;
                 _clearFavicon = false;
                 _faviconPreviewToken++;
@@ -98,14 +107,60 @@ public class LinkEditorViewModel : INotifyPropertyChanged
     public string LinkTitle
     {
         get => _linkTitle;
-        set { if (_linkTitle != value) { _linkTitle = value; OnPropertyChanged(); ClearError(); ClearNotice(); } }
+        set
+        {
+            if (_linkTitle != value)
+            {
+                _linkTitle = value;
+                _autoFilledTitle = null;   // 用户改过 = 这一格归用户，URL 变更时不再跟着站点作废
+                OnPropertyChanged();
+                ClearError();
+                ClearNotice();
+            }
+        }
     }
 
     private string _description = string.Empty;
     public string Description
     {
         get => _description;
-        set { if (_description != value) { _description = value; OnPropertyChanged(); ClearError(); ClearNotice(); } }
+        set
+        {
+            if (_description != value)
+            {
+                _description = value;
+                _autoFilledDescription = null;
+                OnPropertyChanged();
+                ClearError();
+                ClearNotice();
+            }
+        }
+    }
+
+    /// <summary>URL 换了目标：清空上一次解析自动填入、且用户没改过的标题/描述（新一次解析会重新补上）。
+    /// 只认自动值——用户自己填的内容不受影响。</summary>
+    private void DropAutoFilledMetadata()
+    {
+        if (_autoFilledTitle is not null) LinkTitle = string.Empty;
+        if (_autoFilledDescription is not null) Description = string.Empty;
+        _autoFilledTitle = null;
+        _autoFilledDescription = null;
+    }
+
+    /// <summary>写入解析到的标题并记下归属（URL 变更时据此作废）；与当前值相同则不记——那本来就是用户的内容。</summary>
+    private void SetFetchedTitle(string title)
+    {
+        if (string.Equals(LinkTitle, title, StringComparison.Ordinal)) return;
+        LinkTitle = title;
+        _autoFilledTitle = LinkTitle;
+    }
+
+    /// <summary>写入解析到的描述并记下归属（同 <see cref="SetFetchedTitle"/>）。</summary>
+    private void SetFetchedDescription(string description)
+    {
+        if (string.Equals(Description, description, StringComparison.Ordinal)) return;
+        Description = description;
+        _autoFilledDescription = Description;
     }
 
     private bool _isLoading;
@@ -244,7 +299,8 @@ public class LinkEditorViewModel : INotifyPropertyChanged
     /// （无图标时按钮不应出现——"清除不存在的图标"是无意义操作；清除后图标置空，按钮随之隐藏）。</summary>
     public bool CanClearFavicon => IsEditMode && HasFavicon && !IsLoading && !IsFetching;
 
-    /// <summary>抓取作用域：All = 整页一键解析（只补缺、不覆盖用户输入）；其余 = 单字段抓取（用结果**覆盖**该字段）。</summary>
+    /// <summary>抓取作用域：All = 整页一键解析（只补缺、不覆盖用户输入）；其余 = 单字段抓取（用结果**覆盖**该字段）。
+    /// 「补缺」只认用户自己填的内容——上一次解析自动填入的值在 URL 变更时已经作废，不会被当成用户输入留下。</summary>
     private enum FetchField { All, Title, Icon, Description }
 
     /// <summary>抓取共用实现（一键补缺 / 单字段覆盖都走这一条）：
@@ -280,9 +336,9 @@ public class LinkEditorViewModel : INotifyPropertyChanged
             {
                 case FetchField.All:
                     if (!string.IsNullOrWhiteSpace(meta.Title) && string.IsNullOrWhiteSpace(LinkTitle))
-                        LinkTitle = meta.Title.Trim();
+                        SetFetchedTitle(meta.Title.Trim());
                     if (!string.IsNullOrWhiteSpace(meta.Description) && string.IsNullOrWhiteSpace(Description))
-                        Description = meta.Description.Trim();
+                        SetFetchedDescription(meta.Description.Trim());
                     // 图标只影响预览，不进「解析完成」的判据：地址先记下（保存照常写入），预览后台加载——
                     // 不让一张 16 KB 图标的下载把标题/描述的落地拖住（慢站点的图标下载常常比整页元数据还久）。
                     if (!string.IsNullOrWhiteSpace(meta.FaviconUrl))
@@ -303,12 +359,12 @@ public class LinkEditorViewModel : INotifyPropertyChanged
                     break;
 
                 case FetchField.Title:
-                    if (!string.IsNullOrWhiteSpace(meta.Title)) LinkTitle = meta.Title.Trim();
+                    if (!string.IsNullOrWhiteSpace(meta.Title)) SetFetchedTitle(meta.Title.Trim());
                     else Notice = Loc.K("editor.notFound.title");
                     break;
 
                 case FetchField.Description:
-                    if (!string.IsNullOrWhiteSpace(meta.Description)) Description = meta.Description.Trim();
+                    if (!string.IsNullOrWhiteSpace(meta.Description)) SetFetchedDescription(meta.Description.Trim());
                     else Notice = Loc.K("editor.notFound.description");
                     break;
 
