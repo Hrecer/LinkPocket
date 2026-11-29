@@ -38,13 +38,7 @@ internal sealed class HumanVerificationBrowser
     /// </summary>
     private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(300);
 
-    /// <summary>挑战页自带的标题：读到它说明用户还没点完，继续等。</summary>
-    private static readonly string[] ChallengeTitles =
-    [
-        "\u8bf7\u7a0d\u5019", "\u5b89\u5168\u68c0\u6d4b", "\u5b89\u5168\u9a8c\u8bc1",
-        "Just a moment", "Checking your browser", "Verify you are human",
-    ];
-
+    
     /// <summary>
     /// 打开专用窗口请用户完成校验；拿到真页面就返回标题、描述与图标，
     /// 用户关窗 / 超时 / 没通过一律返回 <c>null</c>。
@@ -102,7 +96,8 @@ internal sealed class HumanVerificationBrowser
                     continue;
                 }
 
-                if (IsRealPage(reading, target))
+                if (reading is not null
+                    && HumanVerificationGate.IsRealPage(reading.Title, reading.Url, reading.Ready, target.Host))
                 {
                     LpLog.Info($"human verification passed ({reading!.Title}): {target.Host}",
                         category: "links.metadata");
@@ -315,19 +310,6 @@ internal sealed class HumanVerificationBrowser
     private static string ShortPath(string url)
         => Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.AbsolutePath : url;
 
-    /// <summary>
-    /// "已经到了真站点、可以收工"的判据（三条同时成立）：
-    /// ① 标题非空且不是挑战页标题；② 文档 <c>readyState=complete</c>（别在半渲染的中间态抓）；
-    /// ③ 地址仍在原站点（挑战页会带 <c>?__cf_chl_rt_tk=</c> 之类的参数，放行后会回到干净的地址）。
-    /// <para>
-    /// 这里不看"等了多久"：窗口的唯一用途就是取这三样，拿到就退，一秒都不多留。
-    /// </para>
-    /// </summary>
-    private static bool IsRealPage(PageReading? reading, Uri target)
-        => reading is { Ready: "complete", Title.Length: > 0 }
-           && !IsChallengeTitle(reading.Title)
-           && reading.Url.Contains(target.Host, StringComparison.OrdinalIgnoreCase);
-
-    private static bool IsChallengeTitle(string title)
-        => ChallengeTitles.Any(t => title.Contains(t, StringComparison.OrdinalIgnoreCase));
+    // 收工判据在 HumanVerificationGate（纯函数，回归测试直接钉它）：
+    // 标题非空且非挑战页标题 + 文档至少 interactive + 地址仍在原站点。
 }
