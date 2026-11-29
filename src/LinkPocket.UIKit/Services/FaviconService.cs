@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.IO;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using LinkPocket.Contracts;
 
@@ -106,19 +107,99 @@ public class FaviconService
         if (FaviconCache.TryGetCacheFilePath(resolvedUrl) is not string filePath)
             return null;
 
+        var bmp = DecodeFile(filePath, 48);
+        if (bmp is null) return null;
+        Store(resolvedUrl, bmp);
+        return bmp;
+    }
+
+    /// <summary>解码缓存文件：WebP 走带 alpha 校验的字节解码，其余仍用 UriSource（不整文件读入）。</summary>
+    private static BitmapImage? DecodeFile(string filePath, int decodeWidth)
+    {
         try
         {
-            var bmp = new BitmapImage();
-            bmp.BeginInit();
-            bmp.DecodePixelWidth = 48;
-            bmp.UriSource = new Uri(filePath, UriKind.Absolute);
-            bmp.CacheOption = BitmapCacheOption.OnLoad;
-            bmp.EndInit();
-            if (bmp.CanFreeze) bmp.Freeze();
-            Store(resolvedUrl, bmp);
-            return bmp;
+            if (!IsWebPFile(filePath))
+            {
+                var bmp = new BitmapImage();
+                bmp.BeginInit();
+                bmp.DecodePixelWidth = decodeWidth;
+                bmp.UriSource = new Uri(filePath, UriKind.Absolute);
+                bmp.CacheOption = BitmapCacheOption.OnLoad;
+                bmp.EndInit();
+                if (bmp.CanFreeze) bmp.Freeze();
+                return bmp;
+            }
+
+            var decoded = DecodeBytes(File.ReadAllBytes(filePath), decodeWidth);
+            if (decoded is null) ReportBadWebP(filePath);
+            return decoded;
         }
         catch { return null; }
+    }
+
+    private static bool IsWebPFile(string filePath)
+    {
+        try
+        {
+            Span<byte> head = stackalloc byte[12];
+            using var stream = File.OpenRead(filePath);
+            return stream.Read(head) == 12 && FaviconCache.IsWebP(head);
+        }
+        catch { return false; }
+    }
+
+    /// <summary>
+    /// 按字节解码图标。**WebP 只在解码结果保留 alpha 时采用**：WPF 对部分 WebP 只给出无 alpha 的
+    /// Bgr32，透明图标的透明区会被画成黑块；拿不到带 alpha 的解码结果就当作没有图标。
+    /// </summary>
+    private static BitmapImage? DecodeBytes(byte[] bytes, int decodeWidth, int? decodeHeight = null)
+    {
+        if (FaviconCache.IsWebP(bytes) && !WebPKeepsAlpha(bytes)) return null;
+
+        var bmp = new BitmapImage();
+        bmp.BeginInit();
+        bmp.DecodePixelWidth = decodeWidth;
+        if (decodeHeight is int height) bmp.DecodePixelHeight = height;
+        bmp.CacheOption = BitmapCacheOption.OnLoad;
+        bmp.StreamSource = new MemoryStream(bytes);
+        bmp.EndInit();
+        if (bmp.CanFreeze) bmp.Freeze();
+        return bmp;
+    }
+
+    /// <summary>源 WebP 带 alpha 时，只有解出带 alpha 的像素格式才算能用；源图本就不透明则无所谓。</summary>
+    private static bool WebPKeepsAlpha(byte[] bytes)
+    {
+        if (!WebPDeclaresAlpha(bytes)) return true;
+
+        try
+        {
+            using var stream = new MemoryStream(bytes);
+            var decoder = BitmapDecoder.Create(stream,
+                BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+            var format = decoder.Frames[0].Format;
+            return format == PixelFormats.Bgra32 || format == PixelFormats.Pbgra32;
+        }
+        catch { return false; }
+    }
+
+    /// <summary>WebP 头部是否声明 alpha：VP8X 标志位 / VP8L 头位 / ALPH 块。</summary>
+    private static bool WebPDeclaresAlpha(ReadOnlySpan<byte> bytes)
+    {
+        if (bytes.Length < 21) return false;
+
+        if (bytes.Slice(12, 4).SequenceEqual("VP8X"u8)) return (bytes[20] & 0x10) != 0;
+        if (bytes[20] == 0x2F && bytes.Length >= 25) return (bytes[24] & 0x10) != 0;
+        return bytes.IndexOf("ALPH"u8) >= 0;
+    }
+
+    private static readonly ConcurrentDictionary<string, bool> _badWebPReported = new(StringComparer.Ordinal);
+
+    /// <summary>WebP 丢失 alpha 时按值去重上报一次（同一条链接不因每次刷新都刷日志）。</summary>
+    private static void ReportBadWebP(string key)
+    {
+        if (!_badWebPReported.TryAdd(key, true)) return;
+        LpLog.Warn("favicon WebP decoded without alpha (default icon shown)", null, category: "favicon");
     }
 
     /// <summary>
@@ -135,13 +216,12 @@ public class FaviconService
             if (!meta.Contains("base64", StringComparison.OrdinalIgnoreCase)) return null;
 
             var bytes = Convert.FromBase64String(dataUrl[(comma + 1)..]);
-            var bmp = new BitmapImage();
-            bmp.BeginInit();
-            bmp.DecodePixelWidth = 48;
-            bmp.CacheOption = BitmapCacheOption.OnLoad;
-            bmp.StreamSource = new MemoryStream(bytes);
-            bmp.EndInit();
-            if (bmp.CanFreeze) bmp.Freeze();
+            var bmp = DecodeBytes(bytes, 48);
+            if (bmp is null)
+            {
+                ReportBadWebP(dataUrl[..Math.Min(48, dataUrl.Length)]);
+                return null;
+            }
             Store(dataUrl, bmp);
             return bmp;
         }
@@ -190,15 +270,9 @@ public class FaviconService
 
         try
         {
-            var bytes = await File.ReadAllBytesAsync(filePath);
-            var bmp = new BitmapImage();
-            bmp.BeginInit();
-            bmp.DecodePixelWidth = 48;
-            bmp.StreamSource = new MemoryStream(bytes);
-            bmp.CacheOption = BitmapCacheOption.OnLoad;
-            bmp.EndInit();
-            if (bmp.CanFreeze) bmp.Freeze();
-            Store(resolvedUrl, bmp);
+            var bmp = DecodeBytes(await File.ReadAllBytesAsync(filePath), 48);
+            if (bmp is not null) Store(resolvedUrl, bmp);
+            else ReportBadWebP(resolvedUrl);
         }
         catch { /* 字节流不是合法图像（坏图/格式不支持）：调用方回落地球占位符 */ }
     }
@@ -219,19 +293,12 @@ public class FaviconService
 
         if (FaviconCache.TryGetCacheFilePath(resolvedUrl) is string filePath)
         {
-            try
+            var cachedIcon = DecodeFile(filePath, 16);
+            if (cachedIcon is not null)
             {
-                var bmp = new BitmapImage();
-                bmp.BeginInit();
-                bmp.DecodePixelWidth = 16;
-                bmp.UriSource = new Uri(filePath, UriKind.Absolute);
-                bmp.CacheOption = BitmapCacheOption.OnLoad;
-                bmp.EndInit();
-                if (bmp.CanFreeze) bmp.Freeze();
-                Store(resolvedUrl, bmp);
-                return bmp;
+                Store(resolvedUrl, cachedIcon);
+                return cachedIcon;
             }
-            catch { /* 同上：解码失败即当作没有图标 */ }
         }
 
         if (!await FaviconCache.EnsureCachedAsync(resolvedUrl))
@@ -239,14 +306,12 @@ public class FaviconService
 
         try
         {
-            var bmp = new BitmapImage();
-            bmp.BeginInit();
-            bmp.DecodePixelWidth = 16;
-            bmp.DecodePixelHeight = 16;
-            bmp.CacheOption = BitmapCacheOption.OnLoad;
-            bmp.StreamSource = new MemoryStream(await File.ReadAllBytesAsync(FaviconCache.GetCacheFilePath(resolvedUrl)));
-            bmp.EndInit();
-            bmp.Freeze();
+            var bmp = DecodeBytes(await File.ReadAllBytesAsync(FaviconCache.GetCacheFilePath(resolvedUrl)), 16, 16);
+            if (bmp is null)
+            {
+                ReportBadWebP(resolvedUrl);
+                return DefaultIcon;
+            }
 
             Store(resolvedUrl, bmp);
             return bmp;

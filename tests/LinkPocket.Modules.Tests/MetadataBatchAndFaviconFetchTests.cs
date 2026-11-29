@@ -118,9 +118,9 @@ public class MetadataBatchAndFaviconFetchTests
     }
 
     [Fact]
-    public void 图标缓存_WebP按坏图删除_PNG保留()
+    public void 图标缓存_WebP与PNG都保活()
     {
-        var webpUrl = "https://example.test/icon-" + Guid.NewGuid().ToString("N") + ".png";
+        var webpUrl = "https://example.test/icon-" + Guid.NewGuid().ToString("N") + ".webp";
         var webpPath = FaviconCache.GetCacheFilePath(webpUrl);
         Directory.CreateDirectory(FaviconCache.CacheDirectory);
         var webp = new byte[32];
@@ -130,9 +130,10 @@ public class MetadataBatchAndFaviconFetchTests
         "VP8X"u8.CopyTo(webp.AsSpan(12));
         File.WriteAllBytes(webpPath, webp);
 
-        // CDN 变体：WPF 解码丢 alpha（Bgr32），落盘后会画成黑块 → 必须当坏图删掉并重下
-        Assert.Null(FaviconCache.TryGetCacheFilePath(webpUrl));
-        Assert.False(File.Exists(webpPath));
+        // 有的站点只提供 WebP：缓存层不能整类拒收；alpha 丢失的兼容判定在显示层按解码结果做
+        Assert.Equal(webpPath, FaviconCache.TryGetCacheFilePath(webpUrl));
+        Assert.True(FaviconCache.IsWebP(webp));
+        File.Delete(webpPath);
 
         var pngUrl = "https://example.test/icon-" + Guid.NewGuid().ToString("N") + ".png";
         var pngPath = FaviconCache.GetCacheFilePath(pngUrl);

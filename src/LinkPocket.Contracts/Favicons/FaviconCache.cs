@@ -150,10 +150,9 @@ public static class FaviconCache
         // 部分 CDN 对无 UA 请求直接拒绝或返回异常内容
         client.DefaultRequestHeaders.Add("User-Agent",
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
-        // 不声明 WebP / AVIF：本站图标是带 alpha 的 WebP 变体（Content-Type 仍是 image/webp，
-        // 即使地址以 .png 结尾），而 WPF 的 WebP 解码器会丢掉 alpha（解码成 Bgr32）——
-        // 透明区里的暗色 RGB 直接画出来就是黑块（部分站点的图标即此例，深色只是表象）。
-        // 只请求位图老格式与 SVG，CDN 会返回原图；万一仍返回 WebP，由 AcceptImage 拒收。
+        // 不声明 WebP / AVIF：优先让 CDN 返回原图（PNG / ICO 等老格式），避免不必要的转码变体。
+        // 有些 CDN 会把图标转成带 alpha 的 WebP（即使地址以 .png 结尾）；这类字节也能用：
+        // 显示层会确认解码结果保留 alpha，拿不到就回落默认图标，不会画出黑块。
         client.DefaultRequestHeaders.Add("Accept",
             "image/png,image/x-icon,image/vnd.microsoft.icon,image/gif,image/jpeg,image/svg+xml,image/bmp;q=0.9,*/*;q=0.1");
         client.DefaultRequestHeaders.Add("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8");
@@ -285,7 +284,7 @@ public static class FaviconCache
         // 旧版本可能把错误页 / 乱码当图标落过盘：读一眼文件头，不是图片就删掉当未缓存（触发重新下载）
         try
         {
-            Span<byte> head = stackalloc byte[8];
+            Span<byte> head = stackalloc byte[12];
             using var stream = File.OpenRead(path);
             var read = stream.Read(head);
             if (!LooksLikeImage(head[..read]))
@@ -329,7 +328,7 @@ public static class FaviconCache
             return Task.FromResult(new FaviconFetchOutcome(false, FaviconFetchReasons.InvalidUrl));
 
         var cachePath = GetCacheFilePath(resolvedUrl);
-        // 带校验的查询：坏图（旧版本落下的 WebP / 错误页）会被删掉并按未缓存处理，触发重新下载。
+        // 带校验的查询：坏图（错误页 / 乱码）会被删掉并按未缓存处理，触发重新下载。
         if (TryGetCacheFilePath(resolvedUrl) is not null)
             return Task.FromResult(new FaviconFetchOutcome(true, FaviconFetchReasons.Cached));
 
@@ -532,30 +531,35 @@ public static class FaviconCache
     private static bool IsSvgUrl(string url)
         => GetExtensionFromUrl(url).Equals(".svg", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>按文件头认 PNG / JPEG / GIF / BMP / ICO / CUR。
-    /// <para>**不认 WebP**：WPF 的 WebP 解码器返回无 alpha 的 Bgr32，透明图标会变成黑块
-    /// （真实站点把图标地址的 CDN 变体做成带 alpha 的 WebP，见 <see cref="CreateHttpClient"/>）。
-    /// 旧缓存里的 WebP 因此会被 <see cref="TryGetCacheFilePath"/> 当作坏图删掉并重下。</para>
+    /// <summary>按文件头认 PNG / JPEG / GIF / BMP / ICO / CUR / WebP。
+    /// <para>WebP 的**最终可用性判据在显示层**：WPF 对部分 WebP 只解出无 alpha 的 Bgr32，
+    /// 透明图标会变成黑块；显示层只在解码结果保留 alpha 时采用。
+    /// 缓存层不能因为"可能丢 alpha"把整类格式拒之门外——有的站点只提供 WebP。</para>
     /// </summary>
-    private static bool LooksLikeImage(ReadOnlySpan<byte> head) => head switch
+    private static bool LooksLikeImage(ReadOnlySpan<byte> head)
     {
-        [0x89, 0x50, 0x4E, 0x47, ..] => true,                       // PNG
-        [0xFF, 0xD8, 0xFF, ..] => true,                             // JPEG
-        [0x47, 0x49, 0x46, 0x38, ..] => true,                       // GIF8
-        [0x42, 0x4D, ..] => true,                                   // BMP
-        [0x00, 0x00, 0x01, 0x00, ..] => true,                       // ICO
-        [0x00, 0x00, 0x02, 0x00, ..] => true,                       // CUR
-        _ => false,
-    };
+        if (IsWebP(head)) return true;
 
-    /// <summary>字节是不是 WebP（RIFF 容器 + WEBP 标识）：拒收，理由同 <see cref="LooksLikeImage"/>。</summary>
-    private static bool LooksLikeWebP(ReadOnlySpan<byte> bytes)
+        return head switch
+        {
+            [0x89, 0x50, 0x4E, 0x47, ..] => true,                   // PNG
+            [0xFF, 0xD8, 0xFF, ..] => true,                         // JPEG
+            [0x47, 0x49, 0x46, 0x38, ..] => true,                   // GIF8
+            [0x42, 0x4D, ..] => true,                               // BMP
+            [0x00, 0x00, 0x01, 0x00, ..] => true,                   // ICO
+            [0x00, 0x00, 0x02, 0x00, ..] => true,                   // CUR
+            _ => false,
+        };
+    }
+
+    /// <summary>字节是不是 WebP（RIFF 容器 + WEBP 标识）。缓存校验与显示层的 alpha 判定共用。</summary>
+    public static bool IsWebP(ReadOnlySpan<byte> bytes)
         => bytes.Length >= 12
            && bytes[..4].SequenceEqual("RIFF"u8)
            && bytes.Slice(8, 4).SequenceEqual("WEBP"u8);
 
     /// <summary>
-    /// 只收"真图片"：按文件头认 PNG / JPEG / GIF / BMP / ICO / WEBP。
+    /// 只收"真图片"：按文件头认 PNG / JPEG / GIF / BMP / ICO / CUR / WebP。
     /// <para>
     /// 反爬站点对静态资源也回 403 的 HTML，或者返回一段占位脚本；这些东西一旦被当成图标落盘，
     /// 界面上就是一张"解码失败的破图"——比没有图标更难查。所以每个来源拿到字节都先过这一关，
@@ -565,12 +569,6 @@ public static class FaviconCache
     private static byte[]? AcceptImage(byte[]? bytes, string source)
     {
         if (bytes is not { Length: >= 8 }) return null;
-        if (LooksLikeWebP(bytes))
-        {
-            // 透明图标的 WebP 变体：WPF 解码丢 alpha，落盘后就是黑块——宁可回落站点根，也不存坏图
-            LpLog.Warn($"favicon rejected (WebP variant; WPF drops its alpha): {ShortUrl(source)}", null);
-            return null;
-        }
         if (LooksLikeSvg(bytes)) return null;   // 原文不能当位图；SVG 应经光栅化再进来
         if (LooksLikeImage(bytes)) return bytes;
 
