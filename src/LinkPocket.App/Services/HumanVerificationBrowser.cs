@@ -97,7 +97,7 @@ internal sealed class HumanVerificationBrowser
                 }
 
                 if (reading is not null
-                    && HumanVerificationGate.IsRealPage(reading.Title, reading.Url, reading.Ready, target.Host))
+                    && HumanVerificationGate.IsRealPage(reading.Title, reading.Url, target.Host))
                 {
                     LpLog.Info($"human verification passed ({reading!.Title}): {target.Host}",
                         category: "links.metadata");
@@ -136,7 +136,7 @@ internal sealed class HumanVerificationBrowser
     }
 
     /// <summary>一轮页面状态：只够回答"到没到真站点"。</summary>
-    private sealed record PageReading(string Title, string Description, string Url, string Ready);
+    private sealed record PageReading(string Title, string Description, string Url);
 
     /// <summary>
     /// 每轮只回答"到没到真站点"：<b>不夹带任何网络请求</b>，保证轮询是毫秒级。
@@ -150,8 +150,7 @@ internal sealed class HumanVerificationBrowser
               return JSON.stringify({
                 t: document.title || '',
                 d: meta('meta[name="description"]') || meta('meta[property="og:description"]'),
-                h: location.href || '',
-                r: document.readyState || ''
+                h: location.href || ''
               });
             })()
             """;
@@ -163,8 +162,7 @@ internal sealed class HumanVerificationBrowser
         return new PageReading(
             inner.RootElement.GetProperty("t").GetString() ?? string.Empty,
             inner.RootElement.GetProperty("d").GetString() ?? string.Empty,
-            inner.RootElement.GetProperty("h").GetString() ?? string.Empty,
-            inner.RootElement.GetProperty("r").GetString() ?? string.Empty);
+            inner.RootElement.GetProperty("h").GetString() ?? string.Empty);
     }
 
     /// <summary>
@@ -311,5 +309,5 @@ internal sealed class HumanVerificationBrowser
         => Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.AbsolutePath : url;
 
     // 收工判据在 HumanVerificationGate（纯函数，回归测试直接钉它）：
-    // 标题非空且非挑战页标题 + 文档至少 interactive + 地址仍在原站点。
+    // 标题可读且非挑战页标题 + 地址仍在原站点（不看 readyState）。
 }
