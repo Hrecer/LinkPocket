@@ -55,6 +55,9 @@ internal static class MetadataTransport
     /// <summary>正文读取上限（字节）：**截断预算，不是拒绝门槛**（够解析 &lt;head&gt; 即可）。</summary>
     internal const int MaxHtmlBytes = 2 * 1024 * 1024;
 
+    /// <summary>图标资源上限（与 <c>FaviconCache</c> 的单文件护栏同值）：有站点直接拿上千像素的品牌图当图标。</summary>
+    internal const int MaxIconBytes = 4 * 1024 * 1024;
+
     /// <summary>重定向跳数上限（手动跟随：每跳都要重新校验）。</summary>
     private const int MaxRedirects = 5;
 
@@ -345,8 +348,8 @@ internal static class MetadataTransport
 
     /// <summary>
     /// favicon 下载的浏览器指纹兜底（装配给 <c>FaviconCache.ImpersonatedDownloader</c>，由 Links 模块在装配时接上）：
-    /// 手动跟随重定向（每跳过环回/链路本地判据）、2 MB 图标资源上限、10s 超时；失败返回 <c>null</c>（调用方按原口径处理）。
-    /// 这里的 2 MB 是**图标文件**的护栏（不是页面上限）：超过它按下载失败处理，绝不落半截。
+    /// 手动跟随重定向（每跳过环回/链路本地判据）、4 MB 图标资源上限、10s 超时；失败返回 <c>null</c>（调用方按原口径处理）。
+    /// 这里的 4 MB 是**图标文件**的护栏（不是页面上限）：超过它按下载失败处理，绝不落半截。
     /// </summary>
     internal static async Task<byte[]?> TryGetBytesImpersonatedAsync(string url, CancellationToken ct)
     {
@@ -372,7 +375,7 @@ internal static class MetadataTransport
             }
 
             if (!response.IsSuccessStatusCode) return null;
-            if (response.Content.Headers.ContentLength is long declared && declared > MaxHtmlBytes) return null;
+            if (response.Content.Headers.ContentLength is long declared && declared > MaxIconBytes) return null;
 
             await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
             using var buffer = new MemoryStream();
@@ -380,7 +383,7 @@ internal static class MetadataTransport
             int read;
             while ((read = await stream.ReadAsync(chunk, ct).ConfigureAwait(false)) > 0)
             {
-                if (buffer.Length + read > MaxHtmlBytes) return null;   // 图标超限：不落半截
+                if (buffer.Length + read > MaxIconBytes) return null;   // 图标超限：不落半截
                 buffer.Write(chunk, 0, read);
             }
 

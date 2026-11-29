@@ -37,8 +37,10 @@ public static class FaviconCache
     /// </summary>
     private const string SvgRasterCacheVersion = "fit-v1|";
 
-    /// <summary>单文件上限：超过即判失败（挡住"服务器把一个大文件当图标返回"）。</summary>
-    private const int MaxBytes = 2 * 1024 * 1024;
+    /// <summary>单文件上限：超过即判失败（挡住"服务器把一个大文件当图标返回"）。
+/// 4 MB 覆盖"整图很大但仍是合法图标"的站点（有的站点直接拿上千像素的品牌图当 favicon），
+/// 仍是有界护栏；显示层只按 48px 解码，不按原尺寸占内存。</summary>
+    private const int MaxBytes = 4 * 1024 * 1024;
 
     /// <summary>并发闸：不限并发时，一次进入大目录会同时发出几百个请求。</summary>
     private const int MaxConcurrent = 4;
@@ -143,7 +145,7 @@ public static class FaviconCache
     /// <summary>
     /// "最小请求"客户端（图标下载的最后兜底）：只带一个非浏览器型的应用 UA 与 <c>Accept: */*</c>，
     /// 不带 Accept-Language / Referer。有的站点对浏览器型请求下发挑战、却按普通脚本请求放行静态资源；
-    /// 仅在普通与指纹路径都被 403/503 拦下后才用它，仍受 8s 超时与 2MB 上限约束。
+    /// 仅在普通与指纹路径都被 403/503 拦下后才用它，仍受 8s 超时与 4MB 上限约束。
     /// </summary>
     private static readonly HttpClient MinimalHttp = CreateMinimalHttpClient();
 

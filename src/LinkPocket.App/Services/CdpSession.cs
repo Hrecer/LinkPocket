@@ -28,8 +28,8 @@ internal sealed class CdpSession : IAsyncDisposable
     /// <summary>取资源时单次读取的块大小。</summary>
     private const int ReadChunkBytes = 64 * 1024;
 
-    /// <summary>取资源的整体上限（图标文件不该有这么大，超过就是拿错了）。</summary>
-    private const int MaxResourceBytes = 2 * 1024 * 1024;
+    /// <summary>取资源的整体上限（与图标缓存同值：有站点直接拿上千像素的品牌图当 favicon）。</summary>
+    private const int MaxResourceBytes = 4 * 1024 * 1024;
 
     private readonly ClientWebSocket _socket = new();
     private readonly CancellationTokenSource _budget;
