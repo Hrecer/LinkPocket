@@ -6,7 +6,7 @@ namespace LinkPocket.Modules.Tests;
 
 /// <summary>
 /// HTML 字节解码口径：响应头 charset → BOM → 页内 &lt;meta&gt; → UTF-8。
-/// 回归 drivergenius.com 这类站点：响应头 <c>text/html</c> 不带 charset，页内写 gb2312。
+/// 回归这类站点：响应头 <c>text/html</c> 不带 charset，页内写 gb2312。
 /// </summary>
 public class HtmlTextDecoderTests
 {
@@ -18,12 +18,12 @@ public class HtmlTextDecoderTests
     {
         const string html = "<html><head>"
                             + "<meta http-equiv=\"Content-Type\" content=\"text/html; charset=gb2312\" />"
-                            + "<title>驱动精灵</title></head></html>";
+                            + "<title>中文标题</title></head></html>";
         var bytes = Encoding.GetEncoding("gb2312").GetBytes(html);
 
         var text = HtmlTextDecoder.Decode(bytes, bytes.Length, headerCharset: null);
 
-        Assert.Contains("<title>驱动精灵</title>", text);
+        Assert.Contains("<title>中文标题</title>", text);
         Assert.DoesNotContain('\uFFFD', text);
     }
 

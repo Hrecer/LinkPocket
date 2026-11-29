@@ -7,7 +7,7 @@ namespace LinkPocket.Services;
 /// <para>
 /// <b>不要求 <c>readyState=complete</c></b>：正常站点的子资源（广告 / 统计 / 长连接）可能永远加载不完，
 /// 文档会长期停在 <c>interactive</c>；此时标题与描述早已可读，等 <c>complete</c> 只会把窗口白挂到超时
-/// （萌娘百科实测：页面 2s 内就是真站点，18s 后仍是 interactive）。
+/// （实测：页面早已是真站点，子资源挂住时文档可长时间停在 interactive）。
 /// </para>
 /// </summary>
 public static class HumanVerificationGate

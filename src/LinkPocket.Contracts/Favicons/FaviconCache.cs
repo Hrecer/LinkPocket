@@ -144,7 +144,7 @@ public static class FaviconCache
     {
         var client = new HttpClient { Timeout = TimeSpan.FromSeconds(8) };
         // 图标与页面同源，挡在 Cloudflare 后面的站点同样只对 h2 放行、对 HTTP/1.1 直接 403。
-        // 不跟着走 h2，就会出现"页面解析成功、图标却永远下不来"（meoai.net 就是这一例）。
+        // 不跟着走 h2，就会出现"页面解析成功、图标却永远下不来"（部分站点就是这一例）。
         client.DefaultRequestVersion = HttpVersion.Version20;
         client.DefaultVersionPolicy = HttpVersionPolicy.RequestVersionOrLower;
         // 部分 CDN 对无 UA 请求直接拒绝或返回异常内容
@@ -152,7 +152,7 @@ public static class FaviconCache
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
         // 不声明 WebP / AVIF：本站图标是带 alpha 的 WebP 变体（Content-Type 仍是 image/webp，
         // 即使地址以 .png 结尾），而 WPF 的 WebP 解码器会丢掉 alpha（解码成 Bgr32）——
-        // 透明区里的暗色 RGB 直接画出来就是黑块（quark.cn 即此例，深色只是表象）。
+        // 透明区里的暗色 RGB 直接画出来就是黑块（部分站点的图标即此例，深色只是表象）。
         // 只请求位图老格式与 SVG，CDN 会返回原图；万一仍返回 WebP，由 AcceptImage 拒收。
         client.DefaultRequestHeaders.Add("Accept",
             "image/png,image/x-icon,image/vnd.microsoft.icon,image/gif,image/jpeg,image/svg+xml,image/bmp;q=0.9,*/*;q=0.1");
@@ -163,7 +163,7 @@ public static class FaviconCache
     /// <summary>
     /// 浏览器指纹兜底下载钩子（**组合根装配**：由 Links 模块在装配时接上，与元数据抓取共用同一个 curl-impersonate 客户端）。
     /// 普通客户端被反爬墙拦下（403/503 / 连接被断）时用它再取一次——有些站点连图标文件都按客户端指纹拦
-    /// （火绒官网即此例：浏览器能看图、HttpClient 拿到的是 503 拦截页）。
+    /// （部分站点即此例：浏览器能看图、HttpClient 拿到的是 503 拦截页）。
     /// <c>null</c> = 未装配（只有普通路径）；返回 <c>null</c> = 兜底也失败。
     /// </summary>
     public static Func<string, CancellationToken, Task<byte[]?>>? ImpersonatedDownloader { get; set; }
@@ -469,7 +469,7 @@ public static class FaviconCache
     {
         try
         {
-            // 部分 CDN 按 Referer 防盗链：直接请求图标地址会 403（ieway.cn 即此例），
+            // 部分 CDN 按 Referer 防盗链：直接请求图标地址会 403（部分站点即此例），
             // 浏览器是从页面带 Referer 取的。这里用图标自身的来源作 Referer——
             // 同源图标等于页面来源；跨域 CDN 也满足"来源属于该站"的常见白名单。
             using var request = new HttpRequestMessage(HttpMethod.Get, url);

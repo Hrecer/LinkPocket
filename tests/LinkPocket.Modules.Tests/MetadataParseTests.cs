@@ -5,30 +5,30 @@ namespace LinkPocket.Modules.Tests;
 
 /// <summary>
 /// 页面元数据纯解析（L0 <see cref="RegexMetadataParser"/>）回归：
-/// favicon 的真实站点书写差异（如 chat.qwen.ai 用 HTML5 **无引号属性**书写
+/// favicon 的书写差异（如 HTML5 **无引号属性**书写
 /// &lt;link rel=icon href=//cdn/x.png&gt;），以及 SPA 空壳页
-/// （work.n.cn 的 &lt;title&gt; 为空、只有站点描述）的标题回落。
+/// （&lt;title&gt; 为空、只有站点描述）的标题回落。
 /// </summary>
 public class MetadataParseTests
 {
-    private static string? FaviconOf(string html, string pageUrl = "https://chat.qwen.ai/")
+    private static string? FaviconOf(string html, string pageUrl = "https://example.com/")
         => RegexMetadataParser.Instance.Parse(html, new Uri(pageUrl)).FaviconUrl;
 
-    private static PageMetadata MetaOf(string html, string pageUrl = "https://work.n.cn/")
+    private static PageMetadata MetaOf(string html, string pageUrl = "https://example.com/")
         => RegexMetadataParser.Instance.Parse(html, new Uri(pageUrl));
 
     [Fact]
     public void 无引号属性也能解析出图标_协议相对地址补https()
     {
-        var html = "<head><link rel=icon href=//assets.alicdn.com/g/qwenweb/qwen-chat-fe/0.3.16/favicon.png></head>";
-        Assert.Equal("https://assets.alicdn.com/g/qwenweb/qwen-chat-fe/0.3.16/favicon.png", FaviconOf(html));
+        var html = "<head><link rel=icon href=//cdn.test/static/favicon.png></head>";
+        Assert.Equal("https://cdn.test/static/favicon.png", FaviconOf(html));
     }
 
     [Fact]
     public void 属性顺序无关_href写在rel之前也能解析()
     {
         var html = "<link href=\"/static/app.png\" rel=\"icon\">";
-        Assert.Equal("https://chat.qwen.ai/static/app.png", FaviconOf(html));
+        Assert.Equal("https://example.com/static/app.png", FaviconOf(html));
     }
 
     [Fact]
@@ -42,50 +42,50 @@ public class MetadataParseTests
     public void apple_touch_icon不算favicon_回落站点根()
     {
         var html = "<link rel=apple-touch-icon href=https://cdn.test/touch.png>";
-        Assert.Equal("https://chat.qwen.ai/favicon.ico", FaviconOf(html));
+        Assert.Equal("https://example.com/favicon.ico", FaviconOf(html));
     }
 
     [Fact]
     public void 跨行书写的标题折叠为单行()
     {
-        // ziglang.org/zh-CN/：<title> 里逐行书写「主页 / ⚡ / Zig 编程语言」
-        var html = "<head><title id=\"title\">\n      主页\n      ⚡\n      Zig 编程语言\n    </title></head>";
-        Assert.Equal("主页 ⚡ Zig 编程语言", MetaOf(html, "https://ziglang.org/zh-CN/").Title);
+        // 标题元素里逐行书写：换行与缩进都是 HTML 空白
+        var html = "<head><title id=\"title\">\n      主页\n      ⚡\n      示例站点\n    </title></head>";
+        Assert.Equal("主页 ⚡ 示例站点", MetaOf(html).Title);
     }
 
     [Fact]
     public void 无图标扩展名的声明地址原样采用_不回落站点根()
     {
         var html = "<link rel=icon href=/handler>";
-        Assert.Equal("https://chat.qwen.ai/handler", FaviconOf(html));
+        Assert.Equal("https://example.com/handler", FaviconOf(html));
     }
 
     [Fact]
     public void 带查询串的无扩展名图标地址原样采用()
     {
-        // blog.siitake.cn：<link rel="icon" href="https://i2.wp.com/.../avatar/<hash>?d=blank">
-        // 头像 / 图片服务的地址没有图标扩展名，旧实现按扩展名白名单误判并回落站点根（该站根路径 404）
-        var html = "<link rel=\"icon\" href=\"https://i2.wp.com/gravatar.loli.net/avatar/2fbd223c8ccde74c2e2ac9f9662249f6?d=blank\">";
+        // 头像 / 图片服务的地址常无图标扩展名：<link rel="icon" href="https://img.test/avatar/<hash>?d=blank">
+        // 旧实现按扩展名白名单误判并回落站点根（部分站点的根路径是 404）
+        var html = "<link rel=\"icon\" href=\"https://img.test/avatar/2fbd223c8ccde74c2e2ac9f9662249f6?d=blank\">";
         Assert.Equal(
-            "https://i2.wp.com/gravatar.loli.net/avatar/2fbd223c8ccde74c2e2ac9f9662249f6?d=blank",
+            "https://img.test/avatar/2fbd223c8ccde74c2e2ac9f9662249f6?d=blank",
             FaviconOf(html));
     }
 
     [Fact]
     public void 没有link标签时回落站点根()
     {
-        Assert.Equal("https://chat.qwen.ai/favicon.ico", FaviconOf("<head><title>x</title></head>"));
+        Assert.Equal("https://example.com/favicon.ico", FaviconOf("<head><title>x</title></head>"));
     }
 
     [Fact]
     public void 空title时回落到页面描述_SPA空壳也能解析出标题()
     {
-        // work.n.cn 首页：<title></title> 由前端脚本稍后写入，HTML 里只有站点描述
-        var html = "<head><title></title><meta name=\"keywords\" content=\"纳米Work\">"
-                   + "<meta name=\"description\" content=\"纳米Work\"></head>";
+        // SPA 首页：<title></title> 由前端脚本稍后写入，HTML 里只有站点描述
+        var html = "<head><title></title><meta name=\"keywords\" content=\"示例站点\">"
+                   + "<meta name=\"description\" content=\"示例站点\"></head>";
         var meta = MetaOf(html);
-        Assert.Equal("纳米Work", meta.Title);
-        Assert.Equal("纳米Work", meta.Description);
+        Assert.Equal("示例站点", meta.Title);
+        Assert.Equal("示例站点", meta.Description);
     }
 
     [Fact]

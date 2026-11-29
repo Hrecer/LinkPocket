@@ -30,7 +30,7 @@ public static class AntiBotInterstitial
         "cf-browser-verification",        // Cloudflare
         "cf_chl_opt",
         "cdn-cgi/challenge-platform",
-        "acw_sc__v2",                     // 阿里云 WAF 的 JS 挑战（火绒官网同族）
+        "acw_sc__v2",                     // 阿里云 WAF 的 JS 挑战（同类站点）
         "aliyun_waf_",                    // 阿里云 WAF 拦截页
     ];
 

@@ -47,7 +47,7 @@ public sealed class RegexMetadataParser : IMetadataParser
 
     /// <summary>
     /// 标题里的空白按 HTML 口径折叠：换行 / 制表 / 连续空格压成一个空格。
-    /// 标题元素允许跨行书写（ziglang.org 即此例），原样返回会在界面里画出换行与缩进。
+    /// 标题元素允许跨行书写（部分站点即此例），原样返回会在界面里画出换行与缩进。
     /// 只折叠 ASCII 空白，<c>&amp;nbsp;</c> 等有意留白保持不动。
     /// </summary>
     private static string? CollapseWhitespace(string? value)
@@ -55,7 +55,7 @@ public sealed class RegexMetadataParser : IMetadataParser
 
     /// <summary>
     /// 标题缺位时的回落：站点名优先，其次页面描述。
-    /// SPA（如 work.n.cn）把 &lt;title&gt; 留给前端脚本写入，HTML 里只有站点名/描述是唯一可用文字。
+    /// SPA 把 &lt;title&gt; 留给前端脚本写入，HTML 里只有站点名/描述是唯一可用文字。
     /// </summary>
     private static string? SiteNameOrDescription(string html)
         => FirstMetaContentAnyOrder(html, "og:site_name")
@@ -110,7 +110,7 @@ public sealed class RegexMetadataParser : IMetadataParser
 
             // 声明即采用：浏览器不会因为地址没有 .ico/.png 就忽略它。图片服务的头像地址
             // （如 .../avatar/<hash>?d=blank）常无扩展名，按扩展名白名单筛会误回落站点根，
-            // 而多数站点根 /favicon.ico 是 404（blog.siitake.cn 即此例）。
+            // 而多数站点根 /favicon.ico 是 404（部分站点即此例）。
             return resolvedUrl;
         }
 
@@ -124,7 +124,7 @@ public sealed class RegexMetadataParser : IMetadataParser
     /// 两条硬性兼容（曾导致真实站点解析不出图标）：
     /// <list type="number">
     /// <item><b>属性可以不加引号</b>：HTML5 允许裸属性值，真实站点大量这么写
-    /// （如 <c>&lt;link rel=icon href=//assets.cdn/x/favicon.png&gt;</c>，chat.qwen.ai 即是）；
+    /// （如 <c>&lt;link rel=icon href=//assets.cdn/x/favicon.png&gt;</c>，部分站点即是）；
     /// 旧实现要求值必须被引号包住，于是整站回落到站点根 <c>/favicon.ico</c>（多数站点该路径 404）。</item>
     /// <item><b>属性顺序任意</b>：<c>href</c> 写在 <c>rel</c> 前面同样是合法 HTML，
     /// 旧实现的正则强制 <c>rel</c> 在前。</item>

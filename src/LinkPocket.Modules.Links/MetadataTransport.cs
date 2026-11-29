@@ -126,7 +126,7 @@ internal static class MetadataTransport
 
     /// <summary>
     /// 指纹兜底：部分站点（阿里云 WAF / Cloudflare 前置）按客户端指纹拦截脚本类请求——
-    /// 同为浏览器 UA + 完整请求头，Chrome 能过、.NET / curl 一律 503/403（火绒官网即此例，
+    /// 同为浏览器 UA + 完整请求头，Chrome 能过、.NET / curl 一律 503/403（部分站点即此例，
     /// 实测 curl-impersonate 的 Chrome 指纹直接 200）。配置与主路径同强度：10s 超时、
     /// 不自动跟随重定向（仍由 <see cref="DownloadAsync"/> 逐跳校验）。
     /// </summary>
@@ -446,7 +446,7 @@ internal static class MetadataTransport
         => status is HttpStatusCode.MovedPermanently or HttpStatusCode.Found or HttpStatusCode.SeeOther
             or HttpStatusCode.TemporaryRedirect or HttpStatusCode.PermanentRedirect;
 
-    /// <summary>反爬墙的两种常见形态：阿里云 WAF 的 503（acw 系，火绒官网即此例）与 Cloudflare / 腾讯云的 403。</summary>
+    /// <summary>反爬墙的两种常见形态：阿里云 WAF 的 503（acw 系，部分站点即此例）与 Cloudflare / 腾讯云的 403。</summary>
     private static bool IsBotWall(HttpStatusCode status)
         => status is HttpStatusCode.Forbidden or HttpStatusCode.ServiceUnavailable;
 
