@@ -36,6 +36,13 @@
         <Setter Property="FontWeight" Value="Normal"/>
     </Style>
 
+    <!-- 默认 ScrollViewer 模板在两条滚动条交汇的右下角画一块 SystemColors.ControlBrush（浅灰白），
+         而主题里的滚动条是透明的 → 只剩一块与周围底色割裂的白。把角块 Fill 绑回 ScrollViewer 背景
+         （通常 null → 透明 → 露出与滚动条相同的底）；模板本身不动。 -->
+    <Style TargetType="ScrollViewer">
+        <Setter Property="views:ScrollViewerCorner.MatchBackground" Value="True"/>
+    </Style>
+
     <Style TargetType="Button">
         <Setter Property="FontFamily" Value="{DynamicResource App.Font.Ui}"/>
         <Setter Property="FontWeight" Value="Normal"/>
