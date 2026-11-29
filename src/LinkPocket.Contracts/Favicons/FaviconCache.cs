@@ -140,6 +140,22 @@ public static class FaviconCache
 
     private static readonly HttpClient Http = CreateHttpClient();
 
+    /// <summary>
+    /// "最小请求"客户端（图标下载的最后兜底）：只带一个非浏览器型的应用 UA 与 <c>Accept: */*</c>，
+    /// 不带 Accept-Language / Referer。有的站点对浏览器型请求下发挑战、却按普通脚本请求放行静态资源；
+    /// 仅在普通与指纹路径都被 403/503 拦下后才用它，仍受 8s 超时与 2MB 上限约束。
+    /// </summary>
+    private static readonly HttpClient MinimalHttp = CreateMinimalHttpClient();
+
+    private static HttpClient CreateMinimalHttpClient()
+    {
+        var client = new HttpClient { Timeout = TimeSpan.FromSeconds(8) };
+        var version = typeof(FaviconCache).Assembly.GetName().Version?.ToString(3) ?? "1.0";
+        client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", $"LinkPocket/{version}");
+        client.DefaultRequestHeaders.TryAddWithoutValidation("Accept", "*/*");
+        return client;
+    }
+
     private static HttpClient CreateHttpClient()
     {
         var client = new HttpClient { Timeout = TimeSpan.FromSeconds(8) };
@@ -439,19 +455,29 @@ public static class FaviconCache
     {
         var (bytes, botWall, reason) = await TryDownloadPlainAsync(url, ct).ConfigureAwait(false);
         if (bytes != null) return (bytes, FaviconFetchReasons.Cached);
-        if (!botWall || ImpersonatedDownloader is not { } fallback) return (null, reason);
+        if (!botWall) return (null, reason);
 
-        try
+        if (ImpersonatedDownloader is { } fallback)
         {
-            var impersonated = await fallback(url, ct).ConfigureAwait(false);
-            if (impersonated is { Length: > 0 and <= MaxBytes }) return (impersonated, FaviconFetchReasons.Cached);
+            try
+            {
+                var impersonated = await fallback(url, ct).ConfigureAwait(false);
+                if (impersonated is { Length: > 0 and <= MaxBytes }) return (impersonated, FaviconFetchReasons.Cached);
 
-            LpLog.Error($"favicon impersonated download failed (empty or over {MaxBytes} bytes): {ShortUrl(url)}", null);
+                LpLog.Error($"favicon impersonated download failed (empty or over {MaxBytes} bytes): {ShortUrl(url)}", null);
+            }
+            catch (Exception ex)
+            {
+                LpLog.Error($"favicon impersonated download threw: {ShortUrl(url)} - {ex.Message}", ex);
+            }
         }
-        catch (Exception ex)
-        {
-            LpLog.Error($"favicon impersonated download threw: {ShortUrl(url)} - {ex.Message}", ex);
-        }
+
+        // 最后兜底：最小请求。有的站点对浏览器型请求下发挑战，却按普通脚本请求放行静态资源。
+        LpLog.Info($"favicon retrying with a minimal client (browser-like requests were challenged): {ShortUrl(url)}",
+            category: "favicon");
+        var (minimal, _, _) = await DownloadBytesAsync(url, MinimalHttp, referrer: null, ct).ConfigureAwait(false);
+        if (minimal is { Length: > 0 }) return (minimal, FaviconFetchReasons.Cached);
+
         return (null, reason);
     }
 
@@ -462,9 +488,14 @@ public static class FaviconCache
             ? new Uri($"{uri.Scheme}://{uri.Authority}/")
             : null;
 
-    /// <summary>普通路径下载。<c>BotWall</c> = 失败形态像反爬墙（403/503 或连接异常）→ 值得交给指纹兜底再试。</summary>
-    private static async Task<(byte[]? Bytes, bool BotWall, string Reason)> TryDownloadPlainAsync(
+    /// <summary>普通路径下载。<c>BotWall</c> = 失败形态像反爬墙（403/503 或连接异常）→ 值得交给后续兜底再试。</summary>
+    private static Task<(byte[]? Bytes, bool BotWall, string Reason)> TryDownloadPlainAsync(
         string url, CancellationToken ct)
+        => DownloadBytesAsync(url, Http, BuildReferrer(url), ct);
+
+    /// <summary>用指定客户端取图标字节；<paramref name="referrer"/> 为 null 时不带 Referer（最小请求兜底）。</summary>
+    private static async Task<(byte[]? Bytes, bool BotWall, string Reason)> DownloadBytesAsync(
+        string url, HttpClient client, Uri? referrer, CancellationToken ct)
     {
         try
         {
@@ -472,8 +503,8 @@ public static class FaviconCache
             // 浏览器是从页面带 Referer 取的。这里用图标自身的来源作 Referer——
             // 同源图标等于页面来源；跨域 CDN 也满足"来源属于该站"的常见白名单。
             using var request = new HttpRequestMessage(HttpMethod.Get, url);
-            request.Headers.Referrer = BuildReferrer(url);
-            using var response = await Http.SendAsync(
+            if (referrer is not null) request.Headers.Referrer = referrer;
+            using var response = await client.SendAsync(
                 request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {

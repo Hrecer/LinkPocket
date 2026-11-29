@@ -112,9 +112,19 @@ public class MetadataParseTests
     }
 
     [Fact]
-    public void twitter_title的name写法也能覆盖title()
+    public void 非空title优先于社交标题()
     {
-        var html = "<head><title>旧标题</title><meta name=\"twitter:title\" content=\"推文标题\"></head>";
+        // 社交标题常写站点通用名（多个语言子站共用）；浏览器标签页显示的是 <title>
+        var html = "<head><title>页面标题 - 子站A</title>"
+                   + "<meta property=\"og:title\" content=\"站点通用名\">"
+                   + "<meta name=\"twitter:title\" content=\"推文标题\"></head>";
+        Assert.Equal("页面标题 - 子站A", MetaOf(html).Title);
+    }
+
+    [Fact]
+    public void 空title时才回落到社交标题()
+    {
+        var html = "<head><title>   </title><meta name=\"twitter:title\" content=\"推文标题\"></head>";
         Assert.Equal("推文标题", MetaOf(html).Title);
     }
 }

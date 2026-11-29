@@ -75,6 +75,12 @@ public class LinkEditorViewModel : INotifyPropertyChanged
     private string? _autoFilledTitle;
     private string? _autoFilledDescription;
 
+    /// <summary>编辑模式从旧链接预填、且用户还没改过的标题/描述（null = 没有预填值）。
+    /// 它们属于旧 URL：用户把地址改成另一个目标后，若仍原样保留就必须作废——
+    /// 否则「一键解析只补缺」会把旧站点的标题当成用户输入，永远不更新。</summary>
+    private string? _loadedTitle;
+    private string? _loadedDescription;
+
     private string _url = string.Empty;
     public string Url
     {
@@ -90,9 +96,9 @@ public class LinkEditorViewModel : INotifyPropertyChanged
                 OnPropertyChanged();
                 ClearError();
                 ClearNotice();
-                // URL 换了目标站点：上一次解析的标题/描述（未被用户改过的那份）随之作废；
+                // URL 换了目标站点：属于旧目标的标题/描述（解析填入的、编辑预填的，只要用户没改过）随之作废；
                 // favicon 与「清除」标志、还在后台加载的旧预览同样作废（防张冠李戴写错图标）。
-                if (targetChanged) DropAutoFilledMetadata();
+                if (targetChanged) DropMetadataForPreviousTarget();
                 _pendingFaviconUrl = null;
                 _clearFavicon = false;
                 _faviconPreviewToken++;
@@ -113,6 +119,7 @@ public class LinkEditorViewModel : INotifyPropertyChanged
             {
                 _linkTitle = value;
                 _autoFilledTitle = null;   // 用户改过 = 这一格归用户，URL 变更时不再跟着站点作废
+                _loadedTitle = null;
                 OnPropertyChanged();
                 ClearError();
                 ClearNotice();
@@ -130,6 +137,7 @@ public class LinkEditorViewModel : INotifyPropertyChanged
             {
                 _description = value;
                 _autoFilledDescription = null;
+                _loadedDescription = null;
                 OnPropertyChanged();
                 ClearError();
                 ClearNotice();
@@ -137,14 +145,17 @@ public class LinkEditorViewModel : INotifyPropertyChanged
         }
     }
 
-    /// <summary>URL 换了目标：清空上一次解析自动填入、且用户没改过的标题/描述（新一次解析会重新补上）。
-    /// 只认自动值——用户自己填的内容不受影响。</summary>
-    private void DropAutoFilledMetadata()
+    /// <summary>URL 换了目标：清空属于旧目标、且用户没改过的标题/描述——
+    /// 包括上一次解析自动填入的，以及编辑模式从旧链接预填的（新一次解析会重新补上）。
+    /// 用户自己填的内容不受影响。</summary>
+    private void DropMetadataForPreviousTarget()
     {
-        if (_autoFilledTitle is not null) LinkTitle = string.Empty;
-        if (_autoFilledDescription is not null) Description = string.Empty;
+        if (_autoFilledTitle is not null || _loadedTitle is not null) LinkTitle = string.Empty;
+        if (_autoFilledDescription is not null || _loadedDescription is not null) Description = string.Empty;
         _autoFilledTitle = null;
         _autoFilledDescription = null;
+        _loadedTitle = null;
+        _loadedDescription = null;
     }
 
     /// <summary>写入解析到的标题并记下归属（URL 变更时据此作废）；与当前值相同则不记——那本来就是用户的内容。</summary>
@@ -456,8 +467,18 @@ public class LinkEditorViewModel : INotifyPropertyChanged
             if (!_host.IsEditorPageOpen) return;   // 加载期间用户已取消：丢弃结果，不再写已废弃的 VM
             // 仅当字段仍为空才填充：用户此刻的输入优先，预填只补缺
             if (string.IsNullOrEmpty(Url)) Url = link.Url;
-            if (string.IsNullOrWhiteSpace(LinkTitle)) LinkTitle = link.Title;
-            if (string.IsNullOrEmpty(Description)) Description = link.Description ?? "";
+            // 用户若在加载期间已把地址改到别的目标，旧链接的标题/描述不该再预填（那是另一个站点的值）
+            var sameTarget = string.Equals(Url.Trim(), link.Url.Trim(), StringComparison.Ordinal);
+            var prefilledTitle = false;
+            var prefilledDescription = false;
+            if (sameTarget)
+            {
+                if (string.IsNullOrWhiteSpace(LinkTitle)) { LinkTitle = link.Title; prefilledTitle = true; }
+                if (string.IsNullOrEmpty(Description)) { Description = link.Description ?? ""; prefilledDescription = true; }
+            }
+            // 记下“这两格来自旧链接”：用户改地址 = 换了目标，没动过的预填值随旧目标一起作废
+            if (prefilledTitle) _loadedTitle = LinkTitle;
+            if (prefilledDescription) _loadedDescription = Description;
             // 已有 favicon 时头部直接展示真实图标（与详情页一致；与解析共用同一条带代际的预览链路）
             if (!string.IsNullOrEmpty(link.FaviconUrl))
                 await ApplyFaviconAsync(link.FaviconUrl);

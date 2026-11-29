@@ -107,6 +107,74 @@ public class LinkEditorMetadataRefreshTests
         }
     }
 
+    [Fact]
+    public async Task 编辑旧链接改网址_旧标题描述作废_解析结果能覆盖()
+    {
+        var (_, engine, dbPath) = AppTestEnv.Create();
+        try
+        {
+            var seed = new EngineClient(engine);
+            var created = await seed.LinkCreateAsync("https://old.example/", title: "旧站点标题",
+                description: "旧站点描述", autoFetchMetadata: false);
+            var linkId = created.Data!.LinkId;
+
+            var responses = new Dictionary<string, MetadataDto?>
+            {
+                ["https://new.example/"] = new() { Title = "新站点标题", Description = "新站点描述", FaviconUrl = "" },
+            };
+            var vm = new BrowserViewModel(new EngineClient(new MetadataStubEngine(
+                engine, url => responses.GetValueOrDefault(url))));
+            await vm.LoadAsync(null);
+            vm.OpenEditorForEdit(linkId);
+            var editor = Assert.IsType<LinkEditorViewModel>(vm.EditorPage);
+            Assert.True(await WaitUntilAsync(() => !editor.IsLoading && editor.LinkTitle == "旧站点标题"),
+                "编辑页未在超时内完成预填");
+
+            // 改地址 = 换目标：旧链接预填、且用户没改过的标题/描述先作废
+            editor.Url = "https://new.example/";
+            Assert.Equal("", editor.LinkTitle);
+            Assert.Equal("", editor.Description);
+
+            editor.FetchMetadataCommand.Execute(null);
+            await WaitUntilAsync(() => !editor.IsFetching);
+            Assert.Equal("新站点标题", editor.LinkTitle);
+            Assert.Equal("新站点描述", editor.Description);
+        }
+        finally
+        {
+            AppTestEnv.Delete(dbPath);
+        }
+    }
+
+    [Fact]
+    public async Task 编辑旧链接_用户改过的标题描述不随网址作废()
+    {
+        var (_, engine, dbPath) = AppTestEnv.Create();
+        try
+        {
+            var seed = new EngineClient(engine);
+            var created = await seed.LinkCreateAsync("https://old.example/", title: "旧站点标题",
+                description: "旧站点描述", autoFetchMetadata: false);
+            var vm = new BrowserViewModel(new EngineClient(new MetadataStubEngine(engine, _ => null)));
+            await vm.LoadAsync(null);
+            vm.OpenEditorForEdit(created.Data!.LinkId);
+            var editor = Assert.IsType<LinkEditorViewModel>(vm.EditorPage);
+            Assert.True(await WaitUntilAsync(() => !editor.IsLoading && editor.LinkTitle == "旧站点标题"),
+                "编辑页未在超时内完成预填");
+
+            editor.LinkTitle = "我改的标题";
+            editor.Description = "我改的描述";
+            editor.Url = "https://new.example/";
+
+            Assert.Equal("我改的标题", editor.LinkTitle);
+            Assert.Equal("我改的描述", editor.Description);
+        }
+        finally
+        {
+            AppTestEnv.Delete(dbPath);
+        }
+    }
+
     private static async Task<bool> WaitUntilAsync(Func<bool> condition)
     {
         var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
